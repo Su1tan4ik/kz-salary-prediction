@@ -6,7 +6,8 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from features import (EXP_MAP, FEATURES, add_title_flags, build_matrix, clean_title, n_words, strip_html)
+from features import (EXP_MAP, FEATURES, add_title_flags, build_matrix, clean_title, n_words, shift_features,
+                      strip_html)
 
 st.set_page_config(page_title="Прогноз зарплаты · Казахстан", page_icon="💼", layout="centered")
 
@@ -17,6 +18,13 @@ SCHEDULE_LABELS = {"fullDay": "Полный день", "shift": "Сменный 
                    "remote": "Удалённая работа", "flyInFlyOut": "Вахтовый метод"}
 EMPLOYMENT_LABELS = {"full": "Полная занятость", "part": "Частичная занятость", "project": "Проектная работа",
                      "probation": "Стажировка", "volunteer": "Волонтёрство"}
+PATTERN_LABELS = {"unknown": "Не указан", "5/2": "5/2 (пятидневка)", "2/2": "2/2 (два через два)",
+                  "6/1": "6/1 (шестидневка)", "1/3": "Сутки через трое", "вахта": "Вахта (15/15 и т.п.)"}
+HOURS = [None] + list(range(24))
+
+
+def fmt_hour(h):
+    return "Не указано" if h is None else f"{h:02d}:00"
 
 
 @st.cache_resource(show_spinner="Загружаю модель…")
@@ -24,7 +32,8 @@ def load_bundle():
     return joblib.load(MODEL_PATH)
 
 
-def make_row(meta, title, area, role, experience, employment, schedule, gross_cat, skills, requirement, responsibility):
+def make_row(meta, title, area, role, experience, employment, schedule, gross_cat, skills, requirement, responsibility,
+             work_pattern="unknown", shift_start=None, shift_end=None):
     caps = meta["word_caps"]
     coords = meta["area_coords"].get(area, meta["default_coords"])
     title_c = clean_title(title)
@@ -48,7 +57,9 @@ def make_row(meta, title, area, role, experience, employment, schedule, gross_ca
         "area": area, "role_primary": role, "employment": employment, "schedule": schedule,
         "gross_cat": gross_cat, "currency": "KZT",
         "title_clean": title_c, "skills_clean": "|".join(skills_l),
+        "work_pattern": work_pattern,
     }
+    row.update(shift_features([shift_start], [shift_end]).iloc[0].to_dict())
     df = add_title_flags(pd.DataFrame([row]))
     text = f"{title_c} {req_c} {resp_c} {req_c} {resp_c}".lower()
     return df[FEATURES], pd.Series([text])
@@ -93,6 +104,10 @@ with st.form("vacancy"):
     employment = c4.selectbox("Занятость", meta["employment"], format_func=lambda s: EMPLOYMENT_LABELS.get(s, s))
     gross_cat = c5.selectbox("Зарплата указана", ["net", "gross", "unknown"],
                              format_func={"net": "На руки", "gross": "До вычета налогов", "unknown": "Не указано"}.get)
+    c6, c7, c8 = st.columns(3)
+    work_pattern = c6.selectbox("Режим работы", list(PATTERN_LABELS), format_func=PATTERN_LABELS.get)
+    shift_start = c7.selectbox("Начало смены", HOURS, format_func=fmt_hour)
+    shift_end = c8.selectbox("Конец смены", HOURS, format_func=fmt_hour)
     skills = st.multiselect("Ключевые навыки", meta["top_skills"], default=[s for s in ["python", "sql", "git"] if s in meta["top_skills"]],
                             accept_new_options=True)
     requirement = st.text_area("Требования (необязательно)", height=90,
@@ -106,7 +121,7 @@ if submitted:
         st.warning("Введите название вакансии.")
     else:
         X, texts = make_row(meta, title, area, role, experience, employment, schedule, gross_cat, skills,
-                            requirement, responsibility)
+                            requirement, responsibility, work_pattern, shift_start, shift_end)
         lo, mid, hi = predict(bundle, X, texts)
         st.subheader("Результат")
         m1, m2, m3 = st.columns(3)

@@ -26,7 +26,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, StandardScaler
 
 from features import (BIN_COLS, CAT_COLS, EXP_MAP, FEATURES, NUM_LOG, NUM_STD, TE_M, TEXT_SKILLS, TEXT_TITLE,
-                      add_title_flags, build_matrix, clean_title, parse_roles, parse_skills, split_skills,
+                      add_title_flags, build_matrix, extract_schedule, clean_title, parse_roles, parse_skills, split_skills,
                       strip_html, te_apply, te_fit, te_keys)
 
 SEED = 42
@@ -108,6 +108,10 @@ def load_and_clean(path):
     first = df["period_dt"].min()
     df["month_idx"] = (df["period_dt"].dt.year - first.year) * 12 + (df["period_dt"].dt.month - first.month)
     df = add_title_flags(df)
+    sched_text = (df["name"] + " " + df["description_clean"] + " " + df["responsibility_clean"]).str.lower()
+    df = df.join(extract_schedule(sched_text))
+    log("work patterns: " + df["work_pattern"].value_counts(normalize=True).round(3).to_dict().__repr__()
+        + f" | shift time found: {df['has_shift_time'].mean():.1%}")
     df["text_full"] = (df["title_clean"] + " " + df["requirement_clean"] + " " + df["responsibility_clean"] + " "
                        + df["description_clean"]).str.lower()
     log(f"clean shape {df.shape}")
